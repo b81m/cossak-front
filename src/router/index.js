@@ -1,17 +1,23 @@
-import {createRouter,createWebHistory} from 'vue-router';
+import { createRouter, createWebHistory } from 'vue-router';
 
-import LoginForm from '../components/LoginForm.vue'
-import UploadForm from "@/components/UploadForm.vue";
-import AllCertificates from "@/components/AllCertificates.vue";
-import CertificateInfo from "@/components/CertificateInfo.vue";
+import { setUnauthorizedHandler } from '@/api/axios';
+import { clearAuthSession, fetchCurrentUser, getCachedUser, getStoredToken } from '@/api/auth';
+import LoginForm from '@/components/LoginForm.vue';
+import UploadForm from '@/components/UploadForm.vue';
+import AllCertificates from '@/components/AllCertificates.vue';
+import CertificateInfo from '@/components/CertificateInfo.vue';
+import AdminPanel from '@/components/AdminPanel.vue';
 
-const routes = [
+const APP_TITLE = 'Расшифровка казачьих грамот';
+
+export const routes = [
     {
         path: '/',
         name: 'Login',
         component: LoginForm,
         meta: {
-            requiresAuth: false
+            requiresAuth: false,
+            title: `Вход — ${APP_TITLE}`
         }
     },
     {
@@ -19,7 +25,8 @@ const routes = [
         name: 'Upload',
         component: UploadForm,
         meta: {
-            requiresAuth: true
+            requiresAuth: true,
+            title: `Загрузка грамоты — ${APP_TITLE}`
         }
     },
     {
@@ -27,7 +34,8 @@ const routes = [
         name: 'AllCertificates',
         component: AllCertificates,
         meta: {
-            requiresAuth: true
+            requiresAuth: true,
+            title: `Галерея грамот — ${APP_TITLE}`
         }
     },
     {
@@ -35,27 +43,68 @@ const routes = [
         name: 'CertificateInfo',
         component: CertificateInfo,
         meta: {
-            requiresAuth: true
+            requiresAuth: true,
+            title: `Грамота — ${APP_TITLE}`
         }
+    },
+    {
+        path: '/admin',
+        name: 'AdminPanel',
+        component: AdminPanel,
+        meta: {
+            requiresAuth: true,
+            requiresAdmin: true,
+            title: `Панель администратора — ${APP_TITLE}`
+        }
+    },
+    {
+        path: '/:pathMatch(.*)*',
+        name: 'NotFound',
+        redirect: () => (getStoredToken() ? '/all' : '/')
     }
 ];
 
-const router = createRouter(
-    {
-        history: createWebHistory(),
-        routes,
+const router = createRouter({
+    history: createWebHistory(),
+    routes
+});
+
+router.beforeEach(async (to) => {
+    const token = getStoredToken();
+
+    if (to.meta.requiresAuth && !token) {
+        return { name: 'Login' };
     }
-)
 
-router.beforeEach((to, from, next) => {
-    const requiresAuth = to.meta.requiresAuth;
+    if (to.name === 'Login' && token) {
+        return { name: 'AllCertificates' };
+    }
 
-    const token = localStorage.getItem('user-token');
+    if (to.meta.requiresAdmin) {
+        let user = getCachedUser();
+        if (!user?.role) {
+            try {
+                user = await fetchCurrentUser();
+            } catch {
+                user = null;
+            }
+        }
+        if (user?.role !== 'ADMIN') {
+            return { name: 'AllCertificates' };
+        }
+    }
+});
 
-    if (requiresAuth && !token) {
-        next({ name: 'Login' });
-    } else {
-        next();
+router.afterEach((to) => {
+    if (to.meta?.title) {
+        document.title = to.meta.title;
+    }
+});
+
+setUnauthorizedHandler(() => {
+    clearAuthSession();
+    if (router.currentRoute.value.name !== 'Login') {
+        router.push({ name: 'Login' });
     }
 });
 
