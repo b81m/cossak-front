@@ -1,99 +1,192 @@
 <template>
   <HeaderForPage/>
-  <div class="container mt-4">
-    <div class="row justify-content-center">
-      <div class="col-12 col-sm-11 col-md-8 col-lg-7 col-xl-6">
-        <div class="card shadow-sm">
-          <div class="card-header text-center fw-bold">Загрузка изображения</div>
-          <div class="card-body">
-            <form @submit.prevent="onUpload">
-              <div class="mb-3">
-                <label for="fileInput" class="form-label">Выберите файл</label>
-                <input class="form-control" type="file" id="fileInput" @change="onFileSelected" accept="image/*">
-              </div>
-              <div class="d-flex justify-content-center">
-                <button type="submit" class="btn btn-primary px-4" :disabled="!selectedFile || isLoading">
-                <span v-if="isLoading" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-                {{ isLoading ? ' Загрузка...' : 'Загрузить' }}
-                </button>
-              </div>
-            </form>
+  <main class="container mb-5">
+    <section class="card shadow-sm mx-auto upload-card">
+      <div class="card-body">
+        <h1 class="workspace-title mb-4">Загрузить грамоту</h1>
+        <form @submit.prevent="onUpload">
+          <div
+            class="file-panel mb-4"
+            :class="{ dragging: isDragging }"
+            @dragover.prevent="isDragging = true"
+            @dragleave.prevent="isDragging = false"
+            @drop.prevent="onFileDrop"
+          >
+            <label for="fileInput" class="form-label">Изображение грамоты</label>
+            <input
+              id="fileInput"
+              ref="fileInput"
+              type="file"
+              class="form-control"
+              accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+              aria-describedby="fileHint"
+              :disabled="isLoading"
+              @change="onFileSelected"
+            >
+            <p id="fileHint" class="form-text mb-0">Перетащите файл сюда или выберите на диске. JPG или PNG, до 20 МБ.</p>
 
-            <div v-if="errorMessage" class="alert alert-danger mt-3">{{ errorMessage }}</div>
-
-            <div v-if="imageUrl" class="mt-4 text-center">
-              <h3 class="h5 mb-3">Обработанное изображение:</h3>
-              <figure class="figure">
-                <img :src="imageUrl" class="figure-img img-fluid rounded shadow" alt="Uploaded Image">
-                <figcaption v-if="imageName" class="figure-caption text-center">{{ imageName }}</figcaption>
-              </figure>
-              <blockquote v-if="responseText" class="blockquote mt-3">
-                <p>{{ responseText }}</p>
-              </blockquote>
+            <div v-if="selectedFile" class="file-preview mt-3 d-flex align-items-center gap-3">
+              <img v-if="previewUrl" :src="previewUrl" alt="Предпросмотр выбранной грамоты" class="preview-thumb rounded">
+              <div class="small">
+                <div class="fw-semibold text-break">{{ selectedFile.name }}</div>
+                <div class="text-muted">{{ formattedSize }}</div>
+              </div>
             </div>
           </div>
-        </div>
+
+          <div v-if="isLoading && uploadProgress !== null" class="progress mb-3" role="progressbar" :aria-valuenow="uploadProgress" aria-valuemin="0" aria-valuemax="100">
+            <div class="progress-bar" :style="{ width: uploadProgress + '%' }">{{ uploadProgress }}%</div>
+          </div>
+
+          <div v-if="errorMessage" class="alert alert-danger" role="alert">{{ errorMessage }}</div>
+          <button type="submit" class="btn btn-primary w-100" :disabled="!selectedFile || isLoading">
+            {{ isLoading ? 'Отправляем…' : 'Загрузить и распознать' }}
+          </button>
+          <span v-if="isLoading" class="visually-hidden" role="status">Отправляем изображение</span>
+        </form>
       </div>
-    </div>
-  </div>
+    </section>
+  </main>
 </template>
 
 <script>
-import api from '../api/axios.js';
-import HeaderForPage from "@/components/HeaderForPages.vue";
+import api from '@/api/axios';
+import HeaderForPage from '@/components/HeaderForPages.vue';
+
+const MAX_FILE_SIZE = 20 * 1024 * 1024;
 
 export default {
-  components: {HeaderForPage},
+  components: { HeaderForPage },
   data() {
     return {
       selectedFile: null,
-      imageUrl: null,
-      imageName: '',
-      responseText: '',
+      previewUrl: '',
+      isDragging: false,
       isLoading: false,
-      errorMessage: ''
+      uploadProgress: null,
+      errorMessage: '',
+      request: null
     };
   },
+  computed: {
+    formattedSize() {
+      if (!this.selectedFile) return '';
+      const bytes = this.selectedFile.size;
+      if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' КБ';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' МБ';
+    }
+  },
+  beforeUnmount() {
+    this.revokePreview();
+    this.request?.abort();
+  },
   methods: {
-    onFileSelected(event) {
-      this.selectedFile = event.target.files[0];
-      this.imageUrl = null;
-      this.imageName = '';
-      this.responseText = '';
+    revokePreview() {
+      if (this.previewUrl && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(this.previewUrl);
+      }
+      this.previewUrl = '';
+    },
+    validateAndSetFile(file, inputEl = null) {
+      this.revokePreview();
+      this.selectedFile = null;
       this.errorMessage = '';
+
+      if (!file) return;
+      if (!/\.(jpe?g|png)$/i.test(file.name)) {
+        this.errorMessage = 'Выберите изображение в формате JPG или PNG.';
+      } else if (file.size === 0) {
+        this.errorMessage = 'Файл пуст. Выберите другое изображение.';
+      } else if (file.size > MAX_FILE_SIZE) {
+        this.errorMessage = 'Размер файла превышает 20 МБ.';
+      } else {
+        this.selectedFile = file;
+        if (typeof URL.createObjectURL === 'function') {
+          this.previewUrl = URL.createObjectURL(file);
+        }
+        return;
+      }
+
+      if (inputEl) inputEl.value = '';
+    },
+    onFileSelected(event) {
+      this.validateAndSetFile(event.target.files[0], event.target);
+    },
+    onFileDrop(event) {
+      this.isDragging = false;
+      if (this.isLoading) return;
+      const file = event.dataTransfer?.files?.[0];
+      this.validateAndSetFile(file, this.$refs.fileInput);
     },
     async onUpload() {
-      if (!this.selectedFile) return;
+      if (!this.selectedFile || this.isLoading) return;
 
       this.isLoading = true;
+      this.uploadProgress = 0;
       this.errorMessage = '';
-      this.imageUrl = null;
-
+      this.request = new AbortController();
+      const { signal } = this.request;
       const formData = new FormData();
       formData.append('cossakImage', this.selectedFile);
 
       try {
-        const response = await api.post('/cossak/add', formData);
+        const { data } = await api.post('/cossak/add', formData, {
+          signal,
+          onUploadProgress: (event) => {
+            if (event.total) {
+              this.uploadProgress = Math.round((event.loaded * 100) / event.total);
+            }
+          }
+        });
+        if (data?.id == null) throw new Error('Missing certificate ID');
+        if (signal.aborted) return;
 
-        const { translatedImage, translatedImageName, fileType, text } = response.data;
-
-        if (translatedImage && fileType) {
-          this.imageUrl = `data:${fileType};base64,${translatedImage}`;
-          this.imageName = translatedImageName;
-          this.responseText = text;
-        } else {
-          throw new Error("Ответ API не содержит необходимых данных изображения.");
-        }
-
+        await this.$router.push({ name: 'CertificateInfo', params: { imageId: data.id } });
       } catch (error) {
-        console.error('Ошибка при загрузке изображения:', error);
-        this.errorMessage = 'Не удалось загрузить изображение. Ответ от сервера некорректен.';
+        if (signal.aborted) return;
+        const status = error.response?.status;
+        if (status === 413) {
+          this.errorMessage = 'Файл слишком большой для загрузки. Выберите файл меньшего размера.';
+        } else if (status === 400 || status === 415) {
+          this.errorMessage = 'Сервер не принял изображение. Проверьте, что файл открывается и сохранён в JPG или PNG.';
+        } else {
+          this.errorMessage = 'Не удалось отправить изображение. Проверьте соединение и попробуйте позже.';
+        }
       } finally {
         this.isLoading = false;
+        this.uploadProgress = null;
       }
     }
   }
 };
 </script>
+
 <style scoped>
+.upload-card {
+  max-width: 38rem;
+}
+
+.file-panel {
+  padding: clamp(0.9rem, 3vw, 1.35rem);
+  border: 1px dashed #a2ad9e;
+  border-radius: 0.8rem;
+  background: #f5f5ee;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.file-panel.dragging {
+  border-color: var(--archive-accent);
+  background: #e9efe6;
+}
+
+.preview-thumb {
+  width: 3.5rem;
+  height: 3.5rem;
+  object-fit: cover;
+  border: 1px solid var(--archive-border);
+}
+
+.progress-bar {
+  background-color: var(--archive-accent);
+}
 </style>
